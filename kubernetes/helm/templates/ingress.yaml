@@ -1,0 +1,61 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}-ingress
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+spec:
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend
+            port:
+              number: 80
+      - path: /api/auth
+        pathType: Prefix
+        backend:
+          service:
+            name: auth-service
+            port:
+              number: 5001
+      - path: /api/cicd
+        pathType: Prefix
+        backend:
+          service:
+            name: cicd-service
+            port:
+              number: 5002
+      - path: /api/risk
+        pathType: Prefix
+        backend:
+          service:
+            name: ai-risk-service
+            port:
+              number: 5003
+      - path: /api/monitoring
+        pathType: Prefix
+        backend:
+          service:
+            name: monitoring-service
+            port:
+              number: 5004
+      - path: /api/k8s
+        pathType: Prefix
+        backend:
+          service:
+            name: k8s-automation-service
+            port:
+              number: 5005
+      - path: /api/incidents
+        pathType: Prefix
+        backend:
+          service:
+            name: incident-service
+            port:
+              number: 5006

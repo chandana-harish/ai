@@ -1,0 +1,138 @@
+name: AetherOps Continuous Integration & Delivery
+
+on:
+  push:
+    branches: [ "main", "releases/*" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  AZURE_CONTAINER_REGISTRY: "acraetheropsprod.azurecr.io"
+  RESOURCE_GROUP: "rg-aetherops-production"
+  AKS_CLUSTER: "aks-prod-failure-prediction-cluster"
+  AI_VALIDATION_GATEWAY: "http://cicd-service.aetherops.svc.cluster.local:5002"
+
+jobs:
+  # 1. Verification Stage
+  test_and_lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Use Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        
+    - name: Install dependencies & lint
+      run: |
+        npm ci
+        npm run lint --if-present
+        
+    - name: Run unit test suites
+      run: |
+        npm test --if-present > test-suite.log
+        
+    - name: Archive Test Results
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-logs
+        path: test-suite.log
+
+  # 2. Container Build and Push to ACR
+  build_and_push:
+    needs: test_and_lint
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Azure CLI authentication
+      uses: azure/login@v2
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+        
+    - name: Login to ACR
+      run: |
+        az acr login --name $AZURE_CONTAINER_REGISTRY
+
+    - name: Build Docker Container
+      run: |
+        docker build -t $AZURE_CONTAINER_REGISTRY/auth-service:${{ github.sha }} ./services/auth-service
+        
+    - name: Push Container to Azure Container Registry
+      run: |
+        docker push $AZURE_CONTAINER_REGISTRY/auth-service:${{ github.sha }}
+
+  # 3. AI PRE-DEPLOYMENT VALIDATION GATE
+  ai_deployment_validation:
+    needs: build_and_push
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Fetch archived test logs
+      uses: actions/download-artifact@v4
+      with:
+        name: test-logs
+
+    - name: Invoke AetherOps Pre-Release Risk Gate
+      id: ai_gate
+      run: |
+        echo "=== Contacting AI-Powered Pre-deployment Failure Prediction Gate ==="
+        
+        # Prepare the pipeline payload
+        BUILD_LOGS=$(cat test-suite.log || echo "All tests compiled successfully.")
+        K8S_CONFIG=$(cat kubernetes/base/aetherops-base.yaml | grep -A 20 "auth-service" | head -n 20)
+        
+        # Call the integration service webhook to validate pre-release risk
+        RESPONSE=$(curl -s -X POST "$AI_VALIDATION_GATEWAY/api/cicd/webhook" \
+          -H "Content-Type: application/json" \
+          -d "{\"pipelineId\":\"pipe_${{ github.run_id }}\", \"service\":\"auth-service\", \"env\":\"production\", \"commitHash\":\"${{ github.sha }}\", \"author\":\"${{ github.actor }}\", \"message\":\"${{ github.event.head_commit.message }}\", \"buildLogs\":\"$BUILD_LOGS\", \"k8sConfig\":\"$K8S_CONFIG\"}")
+        
+        DEPLOYMENT_ID=$(echo $RESPONSE | jq -r '.deployment.id')
+        echo "Deployment Queued. Gate ID: $DEPLOYMENT_ID"
+        
+        # Trigger actual validation and retrieve risk analysis
+        VALIDATION_RES=$(curl -s -X POST "$AI_VALIDATION_GATEWAY/api/cicd/validate/$DEPLOYMENT_ID")
+        STATUS=$(echo $VALIDATION_RES | jq -r '.status')
+        RISK_SCORE=$(echo $VALIDATION_RES | jq -r '.riskScore')
+        
+        echo "=== AI assessment completed ==="
+        echo "Risk Score: $RISK_SCORE %"
+        echo "Status: $STATUS"
+        
+        if [ "$STATUS" = "failed" ]; then
+          echo "CRITICAL: AI Gate rejected this rollout due to unacceptable risk score ($RISK_SCORE%)."
+          echo "Failure Reason: $(echo $VALIDATION_RES | jq -r '.analysis.reasons[0]')"
+          exit 1
+        fi
+        
+        echo "AI Gate Approved! Risk score is safe ($RISK_SCORE%). Proceeding to AKS Canary..."
+
+  # 4. Release to AKS via Canary strategy
+  deploy_to_aks:
+    needs: ai_deployment_validation
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set K8s Context
+      uses: azure/aks-set-context@v4
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+        resource-group: ${{ env.RESOURCE_GROUP }}
+        cluster-name: ${{ env.AKS_CLUSTER }}
+
+    - name: Deploy Canary Pod instances
+      run: |
+        # Set target tag using helm values overrides
+        helm upgrade --install aetherops-release ./kubernetes/helm \
+          --namespace aetherops \
+          --set global.tag=${{ github.sha }} \
+          --set services.auth-service.canaryVersion="v_${{ github.run_number }}" \
+          --set services.auth-service.trafficWeight=10
+          
+    - name: Track Canary Stability health check
+      run: |
+        echo "Monitoring canary pod logs..."
+        kubectl rollout status deployment/auth-service -n aetherops --timeout=90s

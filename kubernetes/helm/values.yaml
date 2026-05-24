@@ -1,0 +1,67 @@
+global:
+  registry: "predictionregistry.azurecr.io"
+  tag: "latest"
+  namespace: "aetherops"
+
+secrets:
+  jwtSecret: "super-secret-key-ai-devops-platform"
+  azureOpenAiKey: "placeholder-azure-openai-key"
+  azureOpenAiEndpoint: "https://placeholder-azure-openai.cognitive.azure.com/"
+
+services:
+  auth-service:
+    port: 5001
+    replicas: 2
+    cpuRequest: "100m"
+    cpuLimit: "300m"
+    memoryRequest: "128Mi"
+    memoryLimit: "256Mi"
+  
+  cicd-service:
+    port: 5002
+    replicas: 2
+    cpuRequest: "100m"
+    cpuLimit: "300m"
+    memoryRequest: "128Mi"
+    memoryLimit: "256Mi"
+
+  ai-risk-service:
+    port: 5003
+    replicas: 2
+    cpuRequest: "200m"
+    cpuLimit: "500m"
+    memoryRequest: "256Mi"
+    memoryLimit: "512Mi"
+
+  monitoring-service:
+    port: 5004
+    replicas: 2
+    cpuRequest: "100m"
+    cpuLimit: "200m"
+    memoryRequest: "128Mi"
+    memoryLimit: "256Mi"
+
+  k8s-automation-service:
+    port: 5005
+    replicas: 1
+    cpuRequest: "100m"
+    cpuLimit: "300m"
+    memoryRequest: "128Mi"
+    memoryLimit: "256Mi"
+    serviceAccountEnabled: true
+
+  incident-service:
+    port: 5006
+    replicas: 2
+    cpuRequest: "150m"
+    cpuLimit: "400m"
+    memoryRequest: "128Mi"
+    memoryLimit: "256Mi"
+
+  frontend:
+    port: 80
+    replicas: 2
+    cpuRequest: "50m"
+    cpuLimit: "150m"
+    memoryRequest: "64Mi"
+    memoryLimit: "128Mi"

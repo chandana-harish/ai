@@ -1,0 +1,33 @@
+# ─── Node / npm ───────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-error.log
+
+# ─── Frontend Build Output ─────────────────────────────────────
+frontend/dist/
+frontend/.vite/
+
+# ─── Environment Secrets (NEVER commit these) ──────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ─── Terraform State Files (sensitive) ─────────────────────────
+terraform/.terraform/
+terraform/tfplan
+terraform/*.tfstate
+terraform/*.tfstate.backup
+terraform/.terraform.lock.hcl
+
+# ─── Logs ──────────────────────────────────────────────────────
+*.log
+/tmp/
+
+# ─── PID Files (local process tracking) ───────────────────────
+.aetherops.pids
+
+# ─── OS Generated Files ────────────────────────────────────────
+.DS_Store
+Thumbs.db

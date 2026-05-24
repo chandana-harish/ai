@@ -1,0 +1,124 @@
+trigger:
+- main
+
+variables:
+  azureSubscription: 'AetherOps-Azure-ServiceConnection'
+  acrName: 'acraetheropsprod.azurecr.io'
+  resourceGroup: 'rg-aetherops-production'
+  aksName: 'aks-prod-failure-prediction-cluster'
+  aiGateway: 'http://cicd-service.aetherops.svc.cluster.local:5002'
+  serviceName: 'auth-service'
+
+stages:
+# 1. Validation Stage
+- stage: QualityVerify
+  displayName: 'Verify Build Integrity'
+  jobs:
+  - job: TestAndLint
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: NodeTool@0
+      inputs:
+        versionSpec: '20.x'
+      displayName: 'Setup Node environment'
+      
+    - script: |
+        npm ci
+        npm run lint --if-present
+        npm test --if-present > $(Build.ArtifactStagingDirectory)/test-suite.log
+      displayName: 'Run Tests and Linter'
+      
+    - task: PublishBuildArtifacts@1
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)/test-suite.log'
+        ArtifactName: 'test-logs'
+        publishLocation: 'Container'
+
+# 2. Build & Registry push Stage
+- stage: ACRPublish
+  displayName: 'Publish Docker Container'
+  dependsOn: QualityVerify
+  jobs:
+  - job: PushImage
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: $(azureSubscription)
+        scriptType: 'bash'
+        scriptLocation: 'inlineScript'
+        inlineScript: |
+          az acr login --name $(acrName)
+          docker build -t $(acrName)/$(serviceName):$(Build.BuildId) ./services/$(serviceName)
+          docker push $(acrName)/$(serviceName):$(Build.BuildId)
+      displayName: 'Compile and Push ACR Artifact'
+
+# 3. AI Predictive Risk Validation Gate
+- stage: AIRiskAnalysisGate
+  displayName: 'AI deployment Protection Gate'
+  dependsOn: ACRPublish
+  jobs:
+  - job: AIValidation
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: DownloadBuildArtifacts@0
+      inputs:
+        buildType: 'current'
+        downloadType: 'single'
+        artifactName: 'test-logs'
+        downloadPath: '$(System.ArtifactsDirectory)'
+
+    - script: |
+        BUILD_LOGS=$(cat $(System.ArtifactsDirectory)/test-logs/test-suite.log || echo "All tests compiled successfully.")
+        K8S_CONFIG="replicas: 2\nresources:\n  limits:\n    memory: 256Mi"
+        
+        # Dispatch webhook to AetherOps Receiver
+        RESPONSE=$(curl -s -X POST "$(aiGateway)/api/cicd/webhook" \
+          -H "Content-Type: application/json" \
+          -d "{\"pipelineId\":\"pipe_$(Build.BuildId)\", \"service\":\"$(serviceName)\", \"env\":\"production\", \"commitHash\":\"$(Build.SourceVersion)\", \"author\":\"$(Build.RequestedFor)\", \"message\":\"Deploying release via Azure DevOps\", \"buildLogs\":\"$BUILD_LOGS\", \"k8sConfig\":\"$K8S_CONFIG\"}")
+        
+        DEPLOYMENT_ID=$(echo $RESPONSE | jq -r '.deployment.id')
+        
+        # Trigger assessment and evaluate result status
+        VALIDATION_RES=$(curl -s -X POST "$(aiGateway)/api/cicd/validate/$DEPLOYMENT_ID")
+        STATUS=$(echo $VALIDATION_RES | jq -r '.status')
+        RISK_SCORE=$(echo $VALIDATION_RES | jq -r '.riskScore')
+        
+        echo "=== AI assessment completed ==="
+        echo "Risk Score: $RISK_SCORE %"
+        echo "Status: $STATUS"
+        
+        if [ "$STATUS" = "failed" ]; then
+          echo "CRITICAL: AI Gate rejected rollout due to high risk ($RISK_SCORE%)."
+          exit 1
+        fi
+        
+        echo "Approved by AI Gate. Ready to deploy."
+      displayName: 'Analyze Pre-Release Failures via Azure OpenAI'
+
+# 4. Progressive Canary rollout Stage
+- stage: CanaryAKSRelease
+  displayName: 'Deploy AKS Canary'
+  dependsOn: AIRiskAnalysisGate
+  jobs:
+  - job: DeployCanary
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: AzureAKS@1
+      inputs:
+        azureSubscriptionEndpoint: $(azureSubscription)
+        azureResourceGroup: $(resourceGroup)
+        kubernetesCluster: $(aksName)
+        command: 'login'
+        
+    - script: |
+        helm upgrade --install aetherops-release ./kubernetes/helm \
+          --namespace aetherops \
+          --set global.tag=$(Build.BuildId) \
+          --set services.$(serviceName).canaryVersion="v_$(Build.BuildId)" \
+          --set services.$(serviceName).trafficWeight=10
+      displayName: 'Initiate Helm Canary Routing (10% Traffic)'

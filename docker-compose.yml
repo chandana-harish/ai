@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  auth-service:
+    build:
+      context: ./services/auth-service
+    ports:
+      - "5001:5001"
+    environment:
+      - PORT=5001
+      - JWT_SECRET=super-secret-key-ai-devops-platform
+    networks:
+      - aetherops-net
+
+  cicd-service:
+    build:
+      context: ./services/cicd-service
+    ports:
+      - "5002:5002"
+    environment:
+      - PORT=5002
+      - AI_RISK_SERVICE_URL=http://ai-risk-service:5003
+    depends_on:
+      - ai-risk-service
+    networks:
+      - aetherops-net
+
+  ai-risk-service:
+    build:
+      context: ./services/ai-risk-service
+    ports:
+      - "5003:5003"
+    environment:
+      - PORT=5003
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
+      - AZURE_OPENAI_DEPLOYMENT_NAME=${AZURE_OPENAI_DEPLOYMENT_NAME}
+    networks:
+      - aetherops-net
+
+  monitoring-service:
+    build:
+      context: ./services/monitoring-service
+    ports:
+      - "5004:5004"
+    environment:
+      - PORT=5004
+    networks:
+      - aetherops-net
+
+  k8s-automation-service:
+    build:
+      context: ./services/k8s-automation-service
+    ports:
+      - "5005:5005"
+    environment:
+      - PORT=5005
+    networks:
+      - aetherops-net
+
+  incident-service:
+    build:
+      context: ./services/incident-service
+    ports:
+      - "5006:5006"
+    environment:
+      - PORT=5006
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
+      - AZURE_OPENAI_DEPLOYMENT_NAME=${AZURE_OPENAI_DEPLOYMENT_NAME}
+    networks:
+      - aetherops-net
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - auth-service
+      - cicd-service
+      - ai-risk-service
+      - monitoring-service
+      - k8s-automation-service
+      - incident-service
+    networks:
+      - aetherops-net
+
+networks:
+  aetherops-net:
+    driver: bridge

@@ -1,0 +1,77 @@
+{{- range $name, $config := .Values.services }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $name }}
+spec:
+  replicas: {{ $config.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      {{- if $config.serviceAccountEnabled }}
+      serviceAccountName: k8s-automation-sa
+      {{- end }}
+      containers:
+      - name: {{ $name }}
+        image: "{{ $.Values.global.registry }}/{{ $name }}:{{ $.Values.global.tag }}"
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: {{ $config.port }}
+        env:
+        - name: PORT
+          value: {{ $config.port | quote }}
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ $.Release.Name }}-secrets
+              key: JWT_SECRET
+        - name: AZURE_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ $.Release.Name }}-secrets
+              key: AZURE_OPENAI_API_KEY
+        - name: AZURE_OPENAI_ENDPOINT
+          valueFrom:
+            secretKeyRef:
+              name: {{ $.Release.Name }}-secrets
+              key: AZURE_OPENAI_ENDPOINT
+        - name: AI_RISK_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ $.Release.Name }}-config
+              key: AI_RISK_SERVICE_URL
+        resources:
+          requests:
+            cpu: {{ $config.cpuRequest | quote }}
+            memory: {{ $config.memoryRequest | quote }}
+          limits:
+            cpu: {{ $config.cpuLimit | quote }}
+            memory: {{ $config.memoryLimit | quote }}
+        livenessProbe:
+          httpGet:
+            path: {{ if eq $name "frontend" }}/{{ else }}/health{{ end }}
+            port: {{ $config.port }}
+          initialDelaySeconds: 15
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+spec:
+  ports:
+  - port: {{ if eq $name "frontend" }}80{{ else }}{{ $config.port }}{{ end }}
+    targetPort: {{ $config.port }}
+  selector:
+    app: {{ $name }}
+---
+{{- end }}

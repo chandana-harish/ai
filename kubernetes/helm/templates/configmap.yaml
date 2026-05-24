@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  namespace: {{ .Values.global.namespace }}
+data:
+  AUTH_SERVICE_URL: "http://auth-service.{{ .Values.global.namespace }}.svc.cluster.local:5001"
+  CICD_SERVICE_URL: "http://cicd-service.{{ .Values.global.namespace }}.svc.cluster.local:5002"
+  AI_RISK_SERVICE_URL: "http://ai-risk-service.{{ .Values.global.namespace }}.svc.cluster.local:5003"
+  MONITORING_SERVICE_URL: "http://monitoring-service.{{ .Values.global.namespace }}.svc.cluster.local:5004"
+  K8S_AUTOMATION_SERVICE_URL: "http://k8s-automation-service.{{ .Values.global.namespace }}.svc.cluster.local:5005"
+  INCIDENT_SERVICE_URL: "http://incident-service.{{ .Values.global.namespace }}.svc.cluster.local:5006"

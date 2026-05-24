@@ -1,0 +1,557 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aetherops
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aetherops-config
+  namespace: aetherops
+data:
+  AUTH_SERVICE_URL: "http://auth-service.aetherops.svc.cluster.local:5001"
+  CICD_SERVICE_URL: "http://cicd-service.aetherops.svc.cluster.local:5002"
+  AI_RISK_SERVICE_URL: "http://ai-risk-service.aetherops.svc.cluster.local:5003"
+  MONITORING_SERVICE_URL: "http://monitoring-service.aetherops.svc.cluster.local:5004"
+  K8S_AUTOMATION_SERVICE_URL: "http://k8s-automation-service.aetherops.svc.cluster.local:5005"
+  INCIDENT_SERVICE_URL: "http://incident-service.aetherops.svc.cluster.local:5006"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aetherops-secrets
+  namespace: aetherops
+type: Opaque
+data:
+  # Base64 encoded 'super-secret-key-ai-devops-platform'
+  JWT_SECRET: "c3VwZXItc2VjcmV0LWtleS1haS1kZXZvcHMtcGxhdGZvcm0="
+  # Placeholders for Azure OpenAI (Base64 encoded)
+  AZURE_OPENAI_API_KEY: "cGxhY2Vob2xkZXItYXp1cmUtb3BlbmFpLWtleQ=="
+  AZURE_OPENAI_ENDPOINT: "aHR0cHM6Ly9wbGFjZWhvbGRlci1hemVyZS1vcGVuYWkuY29nbml0aXZlLmF6dXJlLmNvbS8="
+---
+# RBAC for Kubernetes Automation Service (so it can monitor pods and trigger rollbacks)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-automation-sa
+  namespace: aetherops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8s-automation-role
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/log", "services", "namespaces"]
+  verbs: ["get", "list", "watch", "update", "patch", "delete"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "deployments/rollback", "replicasets"]
+  verbs: ["get", "list", "watch", "update", "patch"]
+- apiGroups: ["autoscaling"]
+  resources: ["horizontalpodautoscalers"]
+  verbs: ["get", "list", "watch", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-automation-rb
+subjects:
+- kind: ServiceAccount
+  name: k8s-automation-sa
+  namespace: aetherops
+roleRef:
+  kind: ClusterRole
+  name: k8s-automation-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# -------------------------------------------------------------
+# AUTHENTICATION SERVICE MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: aetherops
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      containers:
+      - name: auth-service
+        image: predictionregistry.azurecr.io/auth-service:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5001
+        env:
+        - name: PORT
+          value: "5001"
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: aetherops-secrets
+              key: JWT_SECRET
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "300m"
+            memory: "256Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5001
+          initialDelaySeconds: 15
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 5001
+          initialDelaySeconds: 10
+          periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: aetherops
+spec:
+  ports:
+  - port: 5001
+    targetPort: 5001
+    protocol: TCP
+  selector:
+    app: auth-service
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: auth-service-hpa
+  namespace: aetherops
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: auth-service
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 75
+# -------------------------------------------------------------
+# CI/CD INTEGRATION SERVICE MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cicd-service
+  namespace: aetherops
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cicd-service
+  template:
+    metadata:
+      labels:
+        app: cicd-service
+    spec:
+      containers:
+      - name: cicd-service
+        image: predictionregistry.azurecr.io/cicd-service:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5002
+        env:
+        - name: PORT
+          value: "5002"
+        - name: AI_RISK_SERVICE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aetherops-config
+              key: AI_RISK_SERVICE_URL
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "300m"
+            memory: "256Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5002
+          initialDelaySeconds: 15
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cicd-service
+  namespace: aetherops
+spec:
+  ports:
+  - port: 5002
+    targetPort: 5002
+  selector:
+    app: cicd-service
+# -------------------------------------------------------------
+# AI RISK ANALYSIS SERVICE MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-risk-service
+  namespace: aetherops
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ai-risk-service
+  template:
+    metadata:
+      labels:
+        app: ai-risk-service
+    spec:
+      containers:
+      - name: ai-risk-service
+        image: predictionregistry.azurecr.io/ai-risk-service:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5003
+        env:
+        - name: PORT
+          value: "5003"
+        - name: AZURE_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aetherops-secrets
+              key: AZURE_OPENAI_API_KEY
+        - name: AZURE_OPENAI_ENDPOINT
+          valueFrom:
+            secretKeyRef:
+              name: aetherops-secrets
+              key: AZURE_OPENAI_ENDPOINT
+        resources:
+          requests:
+            cpu: "200m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5003
+          initialDelaySeconds: 20
+          periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-risk-service
+  namespace: aetherops
+spec:
+  ports:
+  - port: 5003
+    targetPort: 5003
+  selector:
+    app: ai-risk-service
+# -------------------------------------------------------------
+# MONITORING & METRICS SERVICE MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitoring-service
+  namespace: aetherops
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: monitoring-service
+  template:
+    metadata:
+      labels:
+        app: monitoring-service
+    spec:
+      containers:
+      - name: monitoring-service
+        image: predictionregistry.azurecr.io/monitoring-service:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5004
+        env:
+        - name: PORT
+          value: "5004"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "200m"
+            memory: "256Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5004
+          initialDelaySeconds: 15
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: monitoring-service
+  namespace: aetherops
+spec:
+  ports:
+  - port: 5004
+    targetPort: 5004
+  selector:
+    app: monitoring-service
+# -------------------------------------------------------------
+# KUBERNETES AUTOMATION SERVICE MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-automation-service
+  namespace: aetherops
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: k8s-automation-service
+  template:
+    metadata:
+      labels:
+        app: k8s-automation-service
+    spec:
+      serviceAccountName: k8s-automation-sa
+      containers:
+      - name: k8s-automation-service
+        image: predictionregistry.azurecr.io/k8s-automation-service:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5005
+        env:
+        - name: PORT
+          value: "5005"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "300m"
+            memory: "256Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5005
+          initialDelaySeconds: 15
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-automation-service
+  namespace: aetherops
+spec:
+  ports:
+  - port: 5005
+    targetPort: 5005
+  selector:
+    app: k8s-automation-service
+# -------------------------------------------------------------
+# INCIDENT INTELLIGENCE SERVICE MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: incident-service
+  namespace: aetherops
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: incident-service
+  template:
+    metadata:
+      labels:
+        app: incident-service
+    spec:
+      containers:
+      - name: incident-service
+        image: predictionregistry.azurecr.io/incident-service:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5006
+        env:
+        - name: PORT
+          value: "5006"
+        - name: AZURE_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aetherops-secrets
+              key: AZURE_OPENAI_API_KEY
+        - name: AZURE_OPENAI_ENDPOINT
+          valueFrom:
+            secretKeyRef:
+              name: aetherops-secrets
+              key: AZURE_OPENAI_ENDPOINT
+        resources:
+          requests:
+            cpu: "150m"
+            memory: "128Mi"
+          limits:
+            cpu: "400m"
+            memory: "256Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5006
+          initialDelaySeconds: 15
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: incident-service
+  namespace: aetherops
+spec:
+  ports:
+  - port: 5006
+    targetPort: 5006
+  selector:
+    app: incident-service
+# -------------------------------------------------------------
+# REACT FRONTEND DASHBOARD MANIFESTS
+# -------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: aetherops
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+      - name: frontend
+        image: predictionregistry.azurecr.io/frontend:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 80
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "64Mi"
+          limits:
+            cpu: "150m"
+            memory: "128Mi"
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 15
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: aetherops
+spec:
+  ports:
+  - port: 80
+    targetPort: 80
+  selector:
+    app: frontend
+# -------------------------------------------------------------
+# NGINX INGRESS CONTROLLER ROUTING RULES
+# -------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aetherops-ingress
+  namespace: aetherops
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+spec:
+  rules:
+  - http:
+      paths:
+      # Frontend Dashboard UI
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend
+            port:
+              number: 80
+      # Auth routes mapping
+      - path: /api/auth
+        pathType: Prefix
+        backend:
+          service:
+            name: auth-service
+            port:
+              number: 5001
+      # CI-CD integrations mapping
+      - path: /api/cicd
+        pathType: Prefix
+        backend:
+          service:
+            name: cicd-service
+            port:
+              number: 5002
+      # AI Risk triggers mapping
+      - path: /api/risk
+        pathType: Prefix
+        backend:
+          service:
+            name: ai-risk-service
+            port:
+              number: 5003
+      # Monitoring APIs mapping
+      - path: /api/monitoring
+        pathType: Prefix
+        backend:
+          service:
+            name: monitoring-service
+            port:
+              number: 5004
+      # K8s Automation controllers mapping
+      - path: /api/k8s
+        pathType: Prefix
+        backend:
+          service:
+            name: k8s-automation-service
+            port:
+              number: 5005
+      # Incident RCA mapping
+      - path: /api/incidents
+        pathType: Prefix
+        backend:
+          service:
+            name: incident-service
+            port:
+              number: 5006
