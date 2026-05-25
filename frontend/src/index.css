@@ -1,13 +1,36 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  body {
-    @apply bg-darkBg text-gray-200 font-sans antialiased overflow-x-hidden;
-  }
+@theme {
+  --color-darkBg: #0b0f19;
+  --color-cardBg: #151c2c;
+  --color-borderBg: #222f47;
+  --color-primary-50: #eef2ff;
+  --color-primary-100: #e0e7ff;
+  --color-primary-200: #c7d2fe;
+  --color-primary-300: #a5b4fc;
+  --color-primary-400: #818cf8;
+  --color-primary-500: #6366f1;
+  --color-primary-600: #4f46e5;
+  --color-primary-700: #4338ca;
+  --color-primary-800: #3730a3;
+  --color-primary-900: #312e81;
+  --color-primary-950: #1e1b4b;
+  --color-cyberGreen: #10b981;
+  --color-cyberRed: #f43f5e;
+  --color-cyberOrange: #f59e0b;
+  --color-cyberBlue: #06b6d4;
+  --font-sans: 'Outfit', 'Inter', sans-serif;
+}
+
+body {
+  background-color: var(--color-darkBg);
+  color: #e2e8f0;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 /* Glassmorphism utility */
@@ -26,45 +49,14 @@
 }
 
 /* Custom Scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0b0f19; }
+::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #334155; }
 
-::-webkit-scrollbar-track {
-  background: #0b0f19;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #334155;
-}
-
-/* Pulse animation */
+/* Animations */
 @keyframes neon-pulse {
-  0%, 100% {
-    opacity: 0.6;
-    box-shadow: 0 0 10px rgba(16, 185, 129, 0.2);
-  }
-  50% {
-    opacity: 1;
-    box-shadow: 0 0 20px rgba(16, 185, 129, 0.6);
-  }
+  0%, 100% { opacity: 0.6; box-shadow: 0 0 10px rgba(16, 185, 129, 0.2); }
+  50% { opacity: 1; box-shadow: 0 0 20px rgba(16, 185, 129, 0.6); }
 }
-
-.pulse-healthy {
-  animation: neon-pulse 2s infinite;
-}
-
-/* Cyber Glow effects */
-.cyber-glow-green {
-  text-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
-}
-
-.cyber-glow-red {
-  text-shadow: 0 0 10px rgba(244, 63, 94, 0.5);
-}
+.pulse-healthy { animation: neon-pulse 2s infinite; }
